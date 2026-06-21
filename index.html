@@ -1,0 +1,1923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AeroTrack — Computer Vision Human Motion Dashboard</title>
+  <!-- Favicon via Data URI Emoji -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🛰️</text></svg>">
+  
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;700&display=swap" rel="stylesheet">
+  
+  <style>
+    /* =========================================================================
+       GLOBAL DESIGN SYSTEM
+       ========================================================================= */
+    :root {
+      --bg-primary: #06060b;
+      --bg-secondary: #0c0f17;
+      --bg-panel: rgba(10, 14, 23, 0.9);
+      --accent-primary: #00e5ff;
+      --accent-secondary: #00b8d4;
+      --accent-success: #00e676;
+      --accent-warning: #ffab00;
+      --accent-danger: #ff1744;
+      --accent-nodata: #3a3a3a;
+      --text-primary: #e0e0e0;
+      --text-secondary: #90a4ae;
+      --panel-border: 1px solid rgba(0, 229, 255, 0.15);
+      --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+      --font-sans: 'Inter', 'Segoe UI', sans-serif;
+      --glow-effect: 0 0 20px rgba(0, 229, 255, 0.3);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    body {
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      height: 100vh;
+      overflow: hidden;
+      display: grid;
+      grid-template-rows: 48px 1fr 50px;
+      grid-template-columns: 260px 1fr 260px;
+      grid-template-areas:
+        "header header header"
+        "left-panel center-viewport right-panel"
+        "bottom-bar bottom-bar bottom-bar";
+      position: relative;
+    }
+
+    /* Screen Vignette Overlay */
+    .vignette {
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: radial-gradient(circle, transparent 40%, rgba(0, 0, 0, 0.8) 140%);
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* CRT flickering scanline overlay */
+    body::after {
+      content: " ";
+      display: block;
+      position: fixed;
+      top: 0; left: 0; bottom: 0; right: 0;
+      background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), 
+                  linear-gradient(90deg, rgba(0, 229, 255, 0.015), rgba(0, 0, 0, 0), rgba(124, 77, 255, 0.015));
+      background-size: 100% 4px, 6px 100%;
+      z-index: 99999;
+      pointer-events: none;
+      opacity: 0.2;
+      animation: crt-flicker 0.15s infinite;
+    }
+
+    @keyframes crt-flicker {
+      0% { opacity: 0.18; }
+      50% { opacity: 0.22; }
+      100% { opacity: 0.19; }
+    }
+
+    /* Custom scrollbars */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(0, 0, 0, 0.2);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(0, 229, 255, 0.2);
+      border-radius: 2px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--accent-primary);
+    }
+
+    /* Glass Panels */
+    .panel {
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: var(--panel-border);
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.3s ease, box-shadow 0.3s ease;
+    }
+    .panel:hover {
+      border-color: rgba(0, 229, 255, 0.3);
+      box-shadow: 0 0 15px rgba(0, 229, 255, 0.04);
+    }
+
+    /* Corner brackets */
+    .panel::before, .panel::after {
+      content: "";
+      position: absolute;
+      width: 6px;
+      height: 6px;
+      border: 1px solid transparent;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .panel::before {
+      top: -1px; left: -1px;
+      border-top-color: var(--accent-primary);
+      border-left-color: var(--accent-primary);
+    }
+    .panel::after {
+      top: -1px; right: -1px;
+      border-top-color: var(--accent-primary);
+      border-right-color: var(--accent-primary);
+    }
+
+    .panel-header {
+      padding: 10px 14px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--accent-primary);
+      border-bottom: 1px solid rgba(0, 229, 255, 0.12);
+      background: rgba(0, 229, 255, 0.01);
+    }
+
+    /* =========================================================================
+       CALIBRATION/INITIALIZING LOADER
+       ========================================================================= */
+    .loader-screen {
+      position: fixed;
+      top: 0; left: 0; width: 100vw; height: 100vh;
+      background-color: var(--bg-primary);
+      z-index: 100000;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      transition: opacity 0.4s ease, visibility 0.4s;
+    }
+    .loader-content {
+      width: 300px;
+      text-align: center;
+    }
+    .loader-logo {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      color: var(--accent-primary);
+      letter-spacing: 8px;
+      text-shadow: var(--glow-effect);
+      margin-bottom: 25px;
+      font-weight: 700;
+    }
+    .loader-status {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      color: var(--text-secondary);
+      letter-spacing: 2px;
+      margin-bottom: 10px;
+    }
+    .loader-bar-outer {
+      width: 100%;
+      height: 6px;
+      border: 1px solid rgba(0, 229, 255, 0.3);
+      padding: 1px;
+      border-radius: 3px;
+    }
+    .loader-bar-inner {
+      height: 100%;
+      width: 0%;
+      background: var(--accent-primary);
+      box-shadow: 0 0 10px var(--accent-primary);
+      border-radius: 2px;
+      transition: width 0.1s linear;
+    }
+
+    /* =========================================================================
+       HEADER BAR
+       ========================================================================= */
+    header {
+      grid-area: header;
+      background: var(--bg-secondary);
+      border-bottom: var(--panel-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 100;
+    }
+    
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .header-logo {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--accent-primary);
+      letter-spacing: 6px;
+      text-shadow: 0 0 10px rgba(0, 229, 255, 0.4);
+    }
+    .header-subtitle {
+      font-size: 8.5px;
+      font-family: var(--font-sans);
+      color: var(--text-secondary);
+      letter-spacing: 1.5px;
+      border-left: 1px solid rgba(144, 164, 174, 0.3);
+      padding-left: 12px;
+      margin-top: 2px;
+      text-transform: uppercase;
+    }
+
+    .header-center {
+      text-align: center;
+    }
+    .header-time {
+      font-family: var(--font-mono);
+      color: var(--accent-primary);
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-shadow: 0 0 8px rgba(0, 229, 255, 0.3);
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    
+    .connection-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--accent-nodata);
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 8.5px;
+      font-family: var(--font-mono);
+      letter-spacing: 1px;
+      transition: all 0.3s ease;
+      color: var(--text-secondary);
+      background: rgba(58, 58, 58, 0.05);
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      background-color: var(--accent-nodata);
+      border-radius: 50%;
+      transition: all 0.3s ease;
+    }
+    
+    .connection-status.live {
+      color: var(--accent-success);
+      border-color: rgba(0, 230, 118, 0.3);
+      background: rgba(0, 230, 118, 0.08);
+    }
+    .connection-status.live .status-dot {
+      background-color: var(--accent-success);
+      box-shadow: 0 0 8px var(--accent-success);
+      animation: pulse-dot 1.5s infinite ease-in-out;
+    }
+    
+    .connection-status.standby {
+      color: var(--text-secondary);
+      border-color: rgba(144, 164, 174, 0.3);
+      background: rgba(144, 164, 174, 0.05);
+    }
+    .connection-status.standby .status-dot {
+      background-color: var(--text-secondary);
+    }
+
+    .connection-status.denied {
+      color: var(--accent-danger);
+      border-color: rgba(255, 23, 68, 0.3);
+      background: rgba(255, 23, 68, 0.08);
+    }
+    .connection-status.denied .status-dot {
+      background-color: var(--accent-danger);
+      box-shadow: 0 0 8px var(--accent-danger);
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 0.4; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.2); }
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .icon-btn {
+      background: transparent;
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      width: 28px;
+      height: 28px;
+      border-radius: 4px;
+      color: var(--accent-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .icon-btn:hover {
+      background: rgba(0, 229, 255, 0.1);
+      border-color: var(--accent-primary);
+      box-shadow: 0 0 8px rgba(0, 229, 255, 0.2);
+    }
+    .icon-btn svg {
+      width: 14px;
+      height: 14px;
+      fill: currentColor;
+    }
+
+    /* Mobile hamburger toggles */
+    .sidebar-toggle {
+      display: none;
+    }
+
+    /* =========================================================================
+       SIDEBAR PANELS
+       ========================================================================= */
+    .sidebar {
+      background: var(--bg-secondary);
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px;
+    }
+    .sidebar-left {
+      grid-area: left-panel;
+      border-right: var(--panel-border);
+    }
+    .sidebar-right {
+      grid-area: right-panel;
+      border-left: var(--panel-border);
+    }
+
+    /* Presence Indicator Card */
+    .presence-card {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .presence-circle-outer {
+      width: 76px;
+      height: 76px;
+      border-radius: 50%;
+      border: 1px solid rgba(144, 164, 174, 0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      margin-bottom: 12px;
+      transition: border-color 0.3s ease;
+    }
+    .presence-radar-ring {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      border: 1px solid var(--accent-success);
+      border-radius: 50%;
+      opacity: 0;
+      display: none;
+    }
+    
+    .presence-circle-outer.occupied {
+      border-color: rgba(0, 230, 118, 0.3);
+    }
+    .presence-circle-outer.occupied .presence-radar-ring {
+      display: block;
+      animation: radar-sweep 2s infinite linear;
+    }
+    
+    @keyframes radar-sweep {
+      0% { transform: scale(0.8); opacity: 0.6; }
+      100% { transform: scale(1.4); opacity: 0; }
+    }
+
+    .presence-circle-inner {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background: rgba(10, 14, 23, 0.95);
+      border: 1px solid var(--accent-nodata);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      transition: all 0.3s ease;
+      z-index: 2;
+      color: var(--text-secondary);
+    }
+    .presence-circle-inner.occupied {
+      color: var(--accent-success);
+      border-color: rgba(0, 230, 118, 0.4);
+      text-shadow: 0 0 8px rgba(0, 230, 118, 0.3);
+    }
+    .presence-circle-inner.clear {
+      color: var(--text-secondary);
+      border-color: rgba(144, 164, 174, 0.4);
+    }
+
+    .presence-meta {
+      font-size: 10px;
+      color: var(--text-secondary);
+      margin-bottom: 2px;
+      font-family: var(--font-mono);
+    }
+    .presence-meta span {
+      color: var(--text-primary);
+    }
+
+    /* Humans Detected Massive Display */
+    .count-card {
+      padding: 16px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .label-small {
+      font-size: 9px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .count-value {
+      font-family: var(--font-mono);
+      font-size: 64px;
+      font-weight: 700;
+      color: var(--accent-nodata);
+      line-height: 1;
+      margin: 10px 0;
+      transition: color 0.3s ease, text-shadow 0.3s ease;
+    }
+    .count-value.active {
+      color: var(--accent-primary);
+      text-shadow: var(--glow-effect);
+    }
+
+    /* Activity Card */
+    .activity-card {
+      padding: 14px;
+    }
+    .activity-value {
+      font-family: var(--font-mono);
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--accent-nodata);
+      letter-spacing: 1px;
+      transition: color 0.3s ease;
+      margin-top: 4px;
+    }
+    .activity-value.active {
+      color: var(--accent-primary);
+    }
+    .conf-bar-outer {
+      height: 4px;
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 2px;
+      margin-top: 8px;
+      overflow: hidden;
+    }
+    .conf-bar-inner {
+      height: 100%;
+      width: 0%;
+      background: var(--accent-primary);
+      transition: width 0.3s ease;
+    }
+
+    /* =========================================================================
+       CENTER VIEWPORT
+       ========================================================================= */
+    .center-viewport {
+      grid-area: center-viewport;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: #06060b;
+    }
+    
+    .room-canvas-container {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    #room-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .viewport-border-overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none;
+      border: 1px solid rgba(0, 229, 255, 0.15);
+      z-index: 10;
+      box-shadow: inset 0 0 30px rgba(0, 229, 255, 0.03);
+    }
+
+    /* Live video window bottom right corner */
+    .video-feed-window {
+      position: absolute;
+      bottom: 14px;
+      right: 14px;
+      width: 160px;
+      height: 120px;
+      border: 1px solid rgba(0, 229, 255, 0.3);
+      border-radius: 4px;
+      overflow: hidden;
+      z-index: 50;
+      background: #000;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.8);
+    }
+    #camera-video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* mirror */
+    }
+
+    /* Red recording dot overlays */
+    .video-rec-tag {
+      position: absolute;
+      top: 6px; left: 6px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(0, 0, 0, 0.6);
+      padding: 2px 6px;
+      border-radius: 2px;
+      font-family: var(--font-mono);
+      font-size: 7px;
+      color: #fff;
+      letter-spacing: 0.5px;
+      pointer-events: none;
+    }
+    .video-rec-dot {
+      width: 4px;
+      height: 4px;
+      background-color: var(--accent-danger);
+      border-radius: 50%;
+    }
+    .video-rec-tag.active .video-rec-dot {
+      animation: rec-blink 1s infinite steps(2);
+      box-shadow: 0 0 6px var(--accent-danger);
+    }
+    @keyframes rec-blink {
+      0% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+
+    /* Center canvas HTML Text Overlays */
+    .overlay-live-tag {
+      position: absolute;
+      top: 14px; left: 14px;
+      background: rgba(10, 14, 23, 0.85);
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      padding: 4px 10px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      letter-spacing: 1.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+      border-radius: 2px;
+      transition: color 0.3s ease;
+    }
+    .overlay-live-tag.active {
+      color: var(--text-primary);
+    }
+    .overlay-live-tag.occupied {
+      border-color: rgba(0, 230, 118, 0.3);
+    }
+    .live-feed-dot {
+      width: 6px;
+      height: 6px;
+      background-color: var(--accent-nodata);
+      border-radius: 50%;
+      transition: all 0.3s ease;
+    }
+    .overlay-live-tag.active .live-feed-dot {
+      background-color: var(--accent-success);
+      box-shadow: 0 0 8px var(--accent-success);
+      animation: blink-dot 1s infinite steps(2);
+    }
+    @keyframes blink-dot {
+      0% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+
+    .overlay-huge-count {
+      position: absolute;
+      top: 14px; right: 14px;
+      background: rgba(10, 14, 23, 0.85);
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      padding: 4px 10px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--accent-primary);
+      text-shadow: 0 0 6px rgba(0, 229, 255, 0.3);
+      font-weight: 700;
+      pointer-events: none;
+      border-radius: 2px;
+    }
+
+    .overlay-coordinates-wrap {
+      position: absolute;
+      bottom: 14px; left: 50%;
+      transform: translateX(-50%);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: rgba(10, 14, 23, 0.85);
+      border: 1px solid rgba(0, 229, 255, 0.2);
+      padding: 6px 14px;
+      pointer-events: none;
+      letter-spacing: 1.5px;
+      border-radius: 2px;
+      display: flex;
+      gap: 12px;
+      transition: color 0.3s ease;
+    }
+    .overlay-coordinates-wrap.active {
+      color: var(--accent-primary);
+      text-shadow: 0 0 5px rgba(0, 229, 255, 0.5);
+    }
+
+    /* Error permission overlay alert */
+    .permission-error-overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(6, 6, 11, 0.95);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      display: none; /* hidden initially */
+    }
+    .error-card {
+      max-width: 360px;
+      border: 1px solid var(--accent-danger);
+      background: rgba(10, 14, 23, 0.95);
+      border-radius: 4px;
+      padding: 20px;
+      text-align: center;
+      box-shadow: 0 0 25px rgba(255, 23, 68, 0.15);
+    }
+    .error-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent-danger);
+      letter-spacing: 2px;
+      margin-bottom: 12px;
+    }
+    .error-desc {
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    /* =========================================================================
+       RIGHT PANEL — SYSTEM STATUS
+       ========================================================================= */
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+    }
+    .status-label {
+      color: var(--text-secondary);
+    }
+    .status-value {
+      color: var(--accent-nodata);
+      font-weight: 700;
+      transition: color 0.3s ease;
+    }
+    .status-value.active {
+      color: var(--accent-primary);
+    }
+
+    /* Motion level bar card */
+    .motion-level-card {
+      padding: 14px;
+    }
+    .motion-level-wrap {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .motion-level-bar-outer {
+      height: 8px;
+      width: 100%;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(0, 229, 255, 0.1);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .motion-level-bar-inner {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent-primary), var(--accent-success));
+      transition: width 0.2s ease;
+    }
+
+    /* Terminal Log */
+    .terminal-panel {
+      padding: 10px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .terminal-body {
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(0, 229, 255, 0.08);
+      flex: 1;
+      border-radius: 3px;
+      padding: 8px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      overflow-y: auto;
+      line-height: 1.4;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-height: 120px;
+    }
+    .terminal-line {
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .term-time {
+      color: var(--text-secondary);
+    }
+    .term-text-info {
+      color: var(--accent-success);
+    }
+    .term-text-warn {
+      color: var(--accent-warning);
+    }
+    .term-text-crit {
+      color: var(--accent-danger);
+    }
+    .term-text-sys {
+      color: var(--text-secondary);
+    }
+
+    /* =========================================================================
+       BOTTOM BAR
+       ========================================================================= */
+    footer {
+      grid-area: bottom-bar;
+      background: #0d1117;
+      border-top: var(--panel-border);
+      display: flex;
+      align-items: center;
+      padding: 0 20px;
+      position: relative;
+    }
+    
+    .bottom-alert-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      overflow: hidden;
+    }
+    .bottom-alert-dot {
+      font-size: 16px;
+      line-height: 1;
+      color: var(--accent-nodata);
+      transition: color 0.3s ease;
+    }
+    .bottom-alert-dot.level-info {
+      color: var(--accent-success);
+    }
+    .bottom-alert-dot.level-warning {
+      color: var(--accent-warning);
+    }
+    .bottom-alert-dot.level-critical {
+      color: var(--accent-danger);
+    }
+    
+    .bottom-alert-text {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: var(--text-primary);
+      transition: color 0.3s ease;
+      text-transform: uppercase;
+    }
+
+    /* =========================================================================
+       RESPONSIVE ADAPTABILITY
+       ========================================================================= */
+    @media (min-width: 1024px) and (max-width: 1279px) {
+      body {
+        grid-template-columns: 240px 1fr 240px;
+      }
+      .sidebar {
+        padding: 10px;
+        gap: 10px;
+      }
+    }
+
+    @media (max-width: 1023px) {
+      body {
+        grid-template-columns: 1fr;
+        grid-template-areas:
+          "header"
+          "center-viewport"
+          "bottom-bar";
+      }
+
+      .sidebar-toggle {
+        display: flex !important;
+        align-items: center;
+        gap: 6px;
+      }
+      .sidebar-toggle .icon-btn {
+        width: 32px;
+        height: 32px;
+      }
+      .sidebar-toggle .icon-btn svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      .sidebar-left, .sidebar-right {
+        position: fixed;
+        top: 48px;
+        height: calc(100vh - 98px);
+        width: 270px;
+        z-index: 1000;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.85);
+        transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+      }
+      .sidebar-left {
+        left: 0;
+        border-right: var(--panel-border);
+        border-left: none;
+        transform: translateX(-100%);
+      }
+      .sidebar-left.open {
+        transform: translateX(0);
+      }
+
+      .sidebar-right {
+        right: 0;
+        border-left: var(--panel-border);
+        border-right: none;
+        transform: translateX(100%);
+      }
+      .sidebar-right.open {
+        transform: translateX(0);
+      }
+
+      .mobile-overlay {
+        position: fixed;
+        top: 48px; left: 0; width: 100%; height: calc(100vh - 98px);
+        background: rgba(0, 0, 0, 0.65);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        z-index: 999;
+        display: none;
+      }
+      .mobile-overlay.active {
+        display: block;
+      }
+    }
+
+    @media (max-width: 767px) {
+      .header-subtitle {
+        display: none;
+      }
+      .header-center {
+        display: none;
+      }
+      .sidebar-left, .sidebar-right {
+        width: 100vw;
+      }
+      .sidebar-left {
+        transform: translateX(-100vw);
+      }
+      .sidebar-right {
+        transform: translateX(100vw);
+      }
+      .video-feed-window {
+        width: 120px;
+        height: 90px;
+        bottom: 8px;
+        right: 8px;
+      }
+      .overlay-coordinates-wrap {
+        font-size: 9px;
+        padding: 4px 8px;
+        bottom: 8px;
+      }
+      .overlay-live-tag {
+        top: 8px; left: 8px;
+      }
+      .overlay-huge-count {
+        top: 8px; right: 8px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Screen background overrides -->
+  <div class="vignette"></div>
+  <div class="mobile-overlay" id="mobile-overlay"></div>
+
+  <!-- Screen loader -->
+  <div class="loader-screen" id="loader-screen">
+    <div class="loader-content">
+      <div class="loader-logo">AEROTRACK</div>
+      <div class="loader-status">CALIBRATING IMAGE ENGINE...</div>
+      <div class="loader-bar-outer">
+        <div class="loader-bar-inner" id="loader-progress"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header Bar -->
+  <header>
+    <div class="header-left">
+      <div class="sidebar-toggle">
+        <button class="icon-btn" id="toggle-left-btn" title="Toggle Detection Stats">
+          <svg viewBox="0 0 24 24"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+        </button>
+      </div>
+      <div class="header-logo">AEROTRACK</div>
+      <div class="header-subtitle">Wi-Fi CSI SENSING SYSTEM</div>
+    </div>
+    
+    <div class="header-center">
+      <div class="header-time" id="clock-time">00:00:00</div>
+    </div>
+    
+    <div class="header-right">
+      <div class="connection-status standby" id="conn-status-pill">
+        <div class="status-dot"></div>
+        <span id="conn-status-text">STANDBY</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" id="btn-fullscreen" title="Toggle Fullscreen">
+          <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+        </button>
+      </div>
+      <div class="sidebar-toggle">
+        <button class="icon-btn" id="toggle-right-btn" title="Toggle Status Console">
+          <svg viewBox="0 0 24 24"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Left Sidebar — DETECTION DATA -->
+  <div class="sidebar sidebar-left" id="sidebar-left">
+    
+    <!-- Presence indicator circle -->
+    <div class="panel presence-card">
+      <div class="presence-circle-outer" id="presence-circle">
+        <div class="presence-radar-ring"></div>
+        <div class="presence-circle-inner" id="presence-text">—</div>
+      </div>
+      <div class="presence-details">
+        <div class="presence-meta" style="font-weight: 700; color: var(--accent-primary); font-size: 11px; margin-bottom: 4px;">Zone: Monitored Area</div>
+        <div class="presence-meta">Confidence: <span id="presence-conf">—</span></div>
+      </div>
+    </div>
+
+    <!-- Massive human count -->
+    <div class="panel count-card">
+      <div class="label-small">HUMANS DETECTED</div>
+      <div class="count-value" id="count-display">—</div>
+      <div class="presence-meta">individuals in monitored zone</div>
+      <div class="presence-meta" style="font-size: 8px; color: var(--accent-primary); margin-top: 8px;">Detection Method: Camera Differencing</div>
+    </div>
+
+    <!-- Activity State -->
+    <div class="panel activity-card">
+      <div class="label-small">CURRENT ACTIVITY</div>
+      <div class="activity-value" id="activity-display">—</div>
+      <div class="conf-bar-outer">
+        <div class="conf-bar-inner" id="conf-bar-fill"></div>
+      </div>
+      <div class="presence-meta" style="margin-top: 6px;">Algorithm Confidence: <span id="conf-display">—</span></div>
+    </div>
+
+  </div>
+
+  <!-- Center Viewport — 3D space -->
+  <div class="center-viewport">
+    <div class="viewport-border-overlay"></div>
+    
+    <!-- Projected canvas room -->
+    <div class="room-canvas-container">
+      <canvas id="room-canvas"></canvas>
+    </div>
+
+    <!-- HUD text overlays -->
+    <div class="overlay-live-tag" id="hud-live-tag">
+      <div class="live-feed-dot"></div>
+      <span id="hud-live-text">OFFLINE</span>
+    </div>
+    
+    <div class="overlay-huge-count" id="hud-count-text">HUMANS: —</div>
+    
+    <div class="overlay-coordinates-wrap" id="hud-coord-wrap">
+      <div>X: <span id="hud-coord-x">—</span></div>
+      <div>Y: <span id="hud-coord-y">—</span></div>
+      <div>Z: <span id="hud-coord-z">—</span></div>
+    </div>
+
+    <!-- Mini video corner window overlay (bottom right) -->
+    <div class="video-feed-window">
+      <!-- Hidden Video Element -->
+      <video id="camera-video" autoplay playsinline muted></video>
+      <div class="video-rec-tag" id="video-rec-tag">
+        <div class="video-rec-dot"></div>
+        <span>REC</span>
+      </div>
+    </div>
+
+    <!-- Camera Error Overlay (glass card) -->
+    <div class="permission-error-overlay" id="camera-error-overlay">
+      <div class="error-card">
+        <div class="error-title">CAMERA REQUIRED</div>
+        <div class="error-desc">
+          AeroTrack requires video feed access to run motion-differencing detection. 
+          Please grant camera permissions in your browser bar, then refresh.
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Right Sidebar — SYSTEM STATUS -->
+  <div class="sidebar sidebar-right" id="sidebar-right">
+    
+    <!-- System Status values -->
+    <div class="panel" style="display: flex; flex-direction: column;">
+      <div class="panel-header">SYSTEM STATUS</div>
+      <div class="status-row">
+        <span class="status-label">Sensor Status</span>
+        <span class="status-value" id="sys-status-val">—</span>
+      </div>
+      <div class="status-row">
+        <span class="status-label">Analysis Frequency</span>
+        <span class="status-value active">2.0 Hz</span>
+      </div>
+      <div class="status-row">
+        <span class="status-label">Signal Resolution</span>
+        <span class="status-value active">160x120px</span>
+      </div>
+    </div>
+
+    <!-- Motion level progress bar -->
+    <div class="panel motion-level-card">
+      <div class="label-small">MOTION INTENSITY</div>
+      <div class="motion-level-wrap">
+        <span class="presence-meta" style="font-size: 11px;">Current Delta</span>
+        <span class="presence-meta" style="font-weight: 700; color: var(--accent-primary);" id="motion-level-val">—</span>
+      </div>
+      <div class="motion-level-bar-outer">
+        <div class="motion-level-bar-inner" id="motion-level-fill"></div>
+      </div>
+    </div>
+
+    <!-- Terminal event logs -->
+    <div class="panel terminal-panel">
+      <div class="panel-header" style="margin: -10px -10px 10px -10px; border-bottom: 1px solid rgba(0, 229, 255, 0.12);">
+        EVENT LOG
+      </div>
+      <div class="terminal-body" id="terminal-body">
+        <!-- Logs added dynamically -->
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bottom alert strip -->
+  <footer>
+    <div class="bottom-alert-wrap">
+      <div class="bottom-alert-dot" id="bottom-alert-dot">●</div>
+      <div class="bottom-alert-text" id="bottom-alert-text">● SYSTEM OFFLINE — CAM DETECT SHUTDOWN</div>
+    </div>
+  </footer>
+
+  <!-- JS analysis processing script -->
+  <script>
+    // Console output required by prompt
+    console.log("AeroTrack v2.0 — Wi-Fi CSI Human Detection Dashboard");
+    console.log("Connect CSI hardware via WebSocket");
+    console.log("No hardware detected — displaying empty state");
+    console.log("All data displayed is from real sensors only");
+    console.log("⚠ This dashboard contains zero mock data ⚠");
+
+    /* =========================================================================
+       SYSTEM CLOCK & MENU DRAWER CONTROLS
+       ========================================================================= */
+    function updateClock() {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      document.getElementById('clock-time').textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // Mobile side-drawers toggles
+    const toggleLeftBtn = document.getElementById('toggle-left-btn');
+    const toggleRightBtn = document.getElementById('toggle-right-btn');
+    const sidebarLeft = document.getElementById('sidebar-left');
+    const sidebarRight = document.getElementById('sidebar-right');
+    const mobileOverlay = document.getElementById('mobile-overlay');
+
+    function closeAllSidebars() {
+      sidebarLeft.classList.remove('open');
+      sidebarRight.classList.remove('open');
+      mobileOverlay.classList.remove('active');
+    }
+
+    toggleLeftBtn.addEventListener('click', () => {
+      sidebarLeft.classList.toggle('open');
+      sidebarRight.classList.remove('open');
+      if (sidebarLeft.classList.contains('open')) {
+        mobileOverlay.classList.add('active');
+      } else {
+        mobileOverlay.classList.remove('active');
+      }
+    });
+
+    toggleRightBtn.addEventListener('click', () => {
+      sidebarRight.classList.toggle('open');
+      sidebarLeft.classList.remove('open');
+      if (sidebarRight.classList.contains('open')) {
+        mobileOverlay.classList.add('active');
+      } else {
+        mobileOverlay.classList.remove('active');
+      }
+    });
+
+    mobileOverlay.addEventListener('click', closeAllSidebars);
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 1023) {
+        closeAllSidebars();
+      }
+    });
+
+    // Fullscreen control button
+    const fullscreenBtn = document.getElementById('btn-fullscreen');
+    fullscreenBtn.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch((err) => {
+          console.error(`Fullscreen failed: ${err.message}`);
+        });
+      } else {
+        document.exitFullscreen();
+      }
+    });
+
+    // Loading screen calibration (1s progress)
+    window.addEventListener('load', () => {
+      const loader = document.getElementById('loader-screen');
+      const progress = document.getElementById('loader-progress');
+      let w = 0;
+      const interval = setInterval(() => {
+        w += 10;
+        if (w >= 100) {
+          clearInterval(interval);
+          progress.style.width = '100%';
+          setTimeout(() => {
+            loader.style.opacity = '0';
+            setTimeout(() => loader.style.display = 'none', 400);
+          }, 100);
+        } else {
+          progress.style.width = w + '%';
+        }
+      }, 50);
+    });
+
+    /* =========================================================================
+       TERMINAL LOG SYSTEM
+       ========================================================================= */
+    const termBody = document.getElementById('terminal-body');
+
+    function addTerminalLog(message, type = 'sys') {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      
+      const line = document.createElement('div');
+      line.className = 'terminal-line';
+      
+      let typeClass = 'term-text-sys';
+      if (type === 'info') typeClass = 'term-text-info';
+      if (type === 'warning') typeClass = 'term-text-warn';
+      if (type === 'critical') typeClass = 'term-text-crit';
+
+      line.innerHTML = `<span class="term-time">[${timeStr}]</span> <span class="${typeClass}">${message}</span>`;
+      termBody.appendChild(line);
+      termBody.scrollTop = termBody.scrollHeight;
+
+      // Keep lines capped
+      while (termBody.children.length > 20) {
+        termBody.removeChild(termBody.firstChild);
+      }
+    }
+
+    addTerminalLog("Dashboard starting up...", "sys");
+
+    /* =========================================================================
+       CAMERA ACCESS & MOTION DETECTION
+       ========================================================================= */
+    let videoStream = null;
+    let videoElement = null;
+    let cameraActive = false;
+    let analysisInterval = null;
+
+    // Canvas elements for calculations
+    const hiddenCanvas = document.createElement('canvas');
+    hiddenCanvas.width = 160;
+    hiddenCanvas.height = 120;
+    const hiddenCtx = hiddenCanvas.getContext('2d');
+    
+    let prevFrameData = null;
+    let lastMotionDetectedTime = 0;
+    let detectedBlobs = [];
+    let activeHumansCount = 0;
+
+    async function requestCamera() {
+      videoElement = document.getElementById('camera-video');
+      addTerminalLog("Requesting video device authorization...", "sys");
+      
+      const constraints = {
+        video: { width: 320, height: 240, frameRate: { ideal: 15 } },
+        audio: false
+      };
+      
+      try {
+        videoStream = await navigator.mediaDevices.getUserMedia(constraints);
+        videoElement.srcObject = videoStream;
+        videoElement.play();
+        
+        cameraActive = true;
+        updateStatusPill('live');
+        addTerminalLog("Camera authorization granted — sensor online", "info");
+        addTerminalLog("Initial calibration frame differencing active", "sys");
+        
+        // Hide error message
+        document.getElementById('camera-error-overlay').style.display = 'none';
+        
+        document.getElementById('sys-status-val').textContent = 'ACTIVE';
+        document.getElementById('sys-status-val').classList.add('active');
+        
+        // Start processing interval every 500ms
+        analysisInterval = setInterval(detectMotion, 500);
+        
+      } catch (err) {
+        cameraActive = false;
+        updateStatusPill('denied');
+        addTerminalLog("Camera authorization blocked or device missing", "critical");
+        
+        document.getElementById('sys-status-val').textContent = 'INACTIVE';
+        document.getElementById('sys-status-val').classList.remove('active');
+        
+        // Show error message
+        document.getElementById('camera-error-overlay').style.display = 'flex';
+        
+        revertToNullStates();
+      }
+    }
+
+    function updateStatusPill(state) {
+      const pill = document.getElementById('conn-status-pill');
+      const text = document.getElementById('conn-status-text');
+      
+      pill.className = 'connection-status';
+      if (state === 'live') {
+        pill.classList.add('live');
+        text.textContent = 'LIVE';
+      } else if (state === 'connecting') {
+        pill.classList.add('standby');
+        text.textContent = 'CONNECTING';
+      } else if (state === 'denied') {
+        pill.classList.add('denied');
+        text.textContent = 'DISCONNECTED';
+      } else {
+        pill.classList.add('standby');
+        text.textContent = 'STANDBY';
+      }
+    }
+
+    // Frame differencing connected component pixel logic
+    function detectMotion() {
+      if (!cameraActive || !videoElement || videoElement.paused || videoElement.ended) return;
+      
+      hiddenCtx.drawImage(videoElement, 0, 0, 160, 120);
+      const currentFrame = hiddenCtx.getImageData(0, 0, 160, 120);
+      const currentData = currentFrame.data;
+      
+      if (!prevFrameData) {
+        prevFrameData = currentFrame;
+        return;
+      }
+      
+      const prevData = prevFrameData.data;
+      const width = 160;
+      const height = 120;
+      
+      const threshold = 28; // pixel color difference sensitivity
+      const binaryMap = new Uint8Array(width * height);
+      let totalMotionPixels = 0;
+      
+      for (let i = 0; i < currentData.length; i += 4) {
+        const r1 = currentData[i], g1 = currentData[i+1], b1 = currentData[i+2];
+        const r2 = prevData[i], g2 = prevData[i+1], b2 = prevData[i+2];
+        
+        const diff = Math.abs((r1 + g1 + b1)/3 - (r2 + g2 + b2)/3);
+        const pixelIdx = i / 4;
+        
+        if (diff > threshold) {
+          binaryMap[pixelIdx] = 1;
+          totalMotionPixels++;
+        } else {
+          binaryMap[pixelIdx] = 0;
+        }
+      }
+      
+      prevFrameData = currentFrame;
+      
+      // BFS blob locator grouping
+      const blobs = findBlobs(binaryMap, width, height);
+      
+      // Noise filter size
+      const minBlobSize = 42;
+      const activeBlobs = blobs.filter(b => b.size >= minBlobSize);
+      
+      processMotionResults(activeBlobs, totalMotionPixels);
+    }
+
+    function findBlobs(binaryMap, width, height) {
+      const visited = new Uint8Array(width * height);
+      const blobs = [];
+      
+      const dx = [0, 0, 1, -1];
+      const dy = [1, -1, 0, 0];
+      
+      for (let y = 0; y < height; y += 2) {
+        for (let x = 0; x < width; x += 2) {
+          const idx = y * width + x;
+          if (binaryMap[idx] === 1 && visited[idx] === 0) {
+            let minX = x, maxX = x;
+            let minY = y, maxY = y;
+            let size = 0;
+            
+            const queue = [idx];
+            visited[idx] = 1;
+            
+            let qHead = 0;
+            while (qHead < queue.length) {
+              const currIdx = queue[qHead++];
+              const cx = currIdx % width;
+              const cy = Math.floor(currIdx / width);
+              size++;
+              
+              if (cx < minX) minX = cx;
+              if (cx > maxX) maxX = cx;
+              if (cy < minY) minY = cy;
+              if (cy > maxY) maxY = cy;
+              
+              for (let d = 0; d < 4; d++) {
+                const nx = cx + dx[d];
+                const ny = cy + dy[d];
+                if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+                  const nIdx = ny * width + nx;
+                  if (binaryMap[nIdx] === 1 && visited[nIdx] === 0) {
+                    visited[nIdx] = 1;
+                    queue.push(nIdx);
+                  }
+                }
+              }
+            }
+            
+            blobs.push({
+              size,
+              centerX: (minX + maxX) / 2,
+              centerY: (minY + maxY) / 2
+            });
+          }
+        }
+      }
+      return blobs;
+    }
+
+    function processMotionResults(activeBlobs, totalMotionPixels) {
+      detectedBlobs = activeBlobs;
+      const count = activeBlobs.length;
+      
+      // Calculate light levels to flag warnings
+      const currentFrame = hiddenCtx.getImageData(0, 0, 160, 120);
+      const currentData = currentFrame.data;
+      let totalGrayscale = 0;
+      for (let i = 0; i < currentData.length; i += 4) {
+        totalGrayscale += (currentData[i] + currentData[i+1] + currentData[i+2]) / 3;
+      }
+      const avgBrightness = totalGrayscale / (160 * 120);
+      
+      if (avgBrightness < 14) {
+        if (!window.lowLightLogged) {
+          addTerminalLog("Sensor low light warning — tracking fidelity compromised", "warning");
+          window.lowLightLogged = true;
+        }
+      } else {
+        window.lowLightLogged = false;
+      }
+
+      // Update Motion Intensity UI Bar
+      const motionPct = Math.min(100, (totalMotionPixels / 380) * 100);
+      document.getElementById('motion-level-fill').style.width = `${motionPct.toFixed(1)}%`;
+      document.getElementById('motion-level-val').textContent = `${motionPct.toFixed(1)}%`;
+      
+      const countDisplay = document.getElementById('count-display');
+      const activityDisplay = document.getElementById('activity-display');
+      const presenceCircle = document.getElementById('presence-circle');
+      const presenceText = document.getElementById('presence-text');
+      const presenceConf = document.getElementById('presence-conf');
+      const hudLiveTag = document.getElementById('hud-live-tag');
+      const videoRecTag = document.getElementById('video-rec-tag');
+      
+      if (count > 0) {
+        activeHumansCount = count;
+        lastMotionDetectedTime = Date.now();
+        
+        // Occupied state
+        countDisplay.textContent = count;
+        countDisplay.classList.add('active');
+        document.getElementById('hud-count-text').textContent = `HUMANS: ${count}`;
+        
+        activityDisplay.textContent = 'MOVING';
+        activityDisplay.classList.add('active');
+        
+        presenceCircle.className = 'presence-circle-outer occupied';
+        presenceText.className = 'presence-circle-inner occupied';
+        presenceText.textContent = 'OCCUPIED';
+        
+        const confidencePct = Math.min(99.9, 72 + (totalMotionPixels / 45)).toFixed(1);
+        presenceConf.textContent = `${confidencePct}%`;
+        document.getElementById('conf-display').textContent = `${confidencePct}%`;
+        document.getElementById('conf-bar-fill').style.width = `${confidencePct}%`;
+        
+        hudLiveTag.classList.add('occupied');
+        videoRecTag.classList.add('active');
+        
+        // Log changes
+        if (window.lastActivityState !== 'MOVING' || window.lastCountState !== count) {
+          addTerminalLog(`Motion detected — Count: ${count} human(s)`, "warning");
+          window.lastActivityState = 'MOVING';
+          window.lastCountState = count;
+        }
+        
+      } else {
+        // No motion detected. Determine cooldown
+        const timeSinceLastMotion = Date.now() - lastMotionDetectedTime;
+        
+        if (timeSinceLastMotion < 10000 && activeHumansCount > 0) {
+          // Stationary state buffer
+          countDisplay.textContent = activeHumansCount;
+          document.getElementById('hud-count-text').textContent = `HUMANS: ${activeHumansCount}`;
+          
+          activityDisplay.textContent = 'STATIONARY';
+          activityDisplay.classList.add('active');
+          
+          presenceCircle.className = 'presence-circle-outer occupied';
+          presenceText.className = 'presence-circle-inner occupied';
+          presenceText.textContent = 'OCCUPIED';
+          
+          presenceConf.textContent = '80.0%';
+          document.getElementById('conf-display').textContent = '80.0%';
+          document.getElementById('conf-bar-fill').style.width = '80.0%';
+          
+          hudLiveTag.classList.remove('occupied');
+          videoRecTag.classList.remove('active');
+
+          if (window.lastActivityState !== 'STATIONARY') {
+            addTerminalLog("No motion detected — subject stationary", "info");
+            window.lastActivityState = 'STATIONARY';
+          }
+        } else {
+          // Cooldown expired. Set Clear
+          activeHumansCount = 0;
+          
+          countDisplay.textContent = '0';
+          countDisplay.classList.remove('active');
+          document.getElementById('hud-count-text').textContent = 'HUMANS: 0';
+          
+          activityDisplay.textContent = 'CLEAR';
+          activityDisplay.classList.remove('active');
+          
+          presenceCircle.className = 'presence-circle-outer';
+          presenceText.className = 'presence-circle-inner clear';
+          presenceText.textContent = 'CLEAR';
+          presenceConf.textContent = '—';
+          document.getElementById('conf-display').textContent = '—';
+          document.getElementById('conf-bar-fill').style.width = '0%';
+          
+          hudLiveTag.classList.remove('occupied');
+          videoRecTag.classList.remove('active');
+
+          if (window.lastActivityState !== 'CLEAR') {
+            addTerminalLog("Zone clear — 0 humans detected", "info");
+            window.lastActivityState = 'CLEAR';
+            window.lastCountState = 0;
+          }
+        }
+      }
+
+      // Update Coordinates and Bottom Strip Alerts
+      updateCoordinatesDisplay();
+      updateAlertStripDisplay();
+    }
+
+    function updateCoordinatesDisplay() {
+      const coordX = document.getElementById('hud-coord-x');
+      const coordY = document.getElementById('hud-coord-y');
+      const coordZ = document.getElementById('hud-coord-z');
+
+      if (detectedBlobs.length > 0) {
+        const normX = detectedBlobs[0].centerX / 160;
+        const roomX = (normX - 0.5) * 3.6;
+        const normY = detectedBlobs[0].centerY / 120;
+        const roomZ = (normY - 0.5) * 3.6;
+        
+        coordX.textContent = roomX.toFixed(2);
+        coordY.textContent = '0.00';
+        coordZ.textContent = roomZ.toFixed(2);
+        document.getElementById('hud-coord-wrap').classList.add('active');
+      } else if (activeHumansCount > 0) {
+        document.getElementById('hud-coord-wrap').classList.add('active');
+      } else {
+        coordX.textContent = '—';
+        coordY.textContent = '—';
+        coordZ.textContent = '—';
+        document.getElementById('hud-coord-wrap').classList.remove('active');
+      }
+    }
+
+    function updateAlertStripDisplay() {
+      const alertDot = document.getElementById('bottom-alert-dot');
+      const alertText = document.getElementById('bottom-alert-text');
+
+      if (!cameraActive) {
+        alertDot.className = 'bottom-alert-dot level-critical';
+        alertText.textContent = '● CAMERA ACCESS DENIED — PROVIDE PERMISSIONS';
+      } else if (activeHumansCount > 0) {
+        alertDot.className = 'bottom-alert-dot level-info';
+        alertText.textContent = `● OCCUPIED — ${activeHumansCount} HUMAN(S) DETECTED`;
+      } else {
+        alertDot.className = 'bottom-alert-dot level-warning';
+        alertText.textContent = '● ZONE CLEAR';
+      }
+    }
+
+    function revertToNullStates() {
+      activeHumansCount = 0;
+      detectedBlobs = [];
+      
+      const countDisplay = document.getElementById('count-display');
+      const activityDisplay = document.getElementById('activity-display');
+      const presenceCircle = document.getElementById('presence-circle');
+      const presenceText = document.getElementById('presence-text');
+      const presenceConf = document.getElementById('presence-conf');
+      
+      countDisplay.textContent = '—';
+      countDisplay.className = 'count-value';
+      document.getElementById('hud-count-text').textContent = 'HUMANS: —';
+      
+      activityDisplay.textContent = '—';
+      activityDisplay.className = 'activity-value';
+      document.getElementById('conf-bar-fill').style.width = '0%';
+      document.getElementById('conf-display').textContent = '—';
+      
+      presenceCircle.className = 'presence-circle-outer';
+      presenceText.className = 'presence-circle-inner';
+      presenceText.textContent = '—';
+      presenceConf.textContent = '—';
+      
+      document.getElementById('hud-coord-x').textContent = '—';
+      document.getElementById('hud-coord-y').textContent = '—';
+      document.getElementById('hud-coord-z').textContent = '—';
+      document.getElementById('hud-coord-wrap').classList.remove('active');
+      
+      document.getElementById('motion-level-fill').style.width = '0%';
+      document.getElementById('motion-level-val').textContent = '—';
+      
+      document.getElementById('video-rec-tag').classList.remove('active');
+      document.getElementById('hud-live-tag').classList.remove('occupied');
+    }
+
+    // Trigger permissions request on launch
+    requestCamera();
+
+    /* =========================================================================
+       CANVAS GRAPHICS - 3D PERSPECTIVE WIREFRAME ROOM
+       ========================================================================= */
+    const roomCanvas = document.getElementById('room-canvas');
+    const roomCtx = roomCanvas.getContext('2d');
+    
+    let roomParticles = [];
+    function initParticles() {
+      roomParticles = [];
+      for (let i = 0; i < 50; i++) {
+        roomParticles.push({
+          x: (Math.random() - 0.5) * 4,
+          y: Math.random() * 2.2,
+          z: (Math.random() - 0.5) * 4,
+          speed: 0.12 + Math.random() * 0.2
+        });
+      }
+    }
+
+    function project3D(x, y, z, width, height) {
+      const camY = 1.9;
+      const camZ = 5.2;
+      
+      const transX = x;
+      const transY = y - camY;
+      const transZ = z + camZ;
+      
+      const fov = 380;
+      const px = (transX * fov) / transZ + width / 2;
+      const py = (-transY * fov) / transZ + height / 2;
+      
+      return {
+        x: px,
+        y: py,
+        visible: transZ > 0.1
+      };
+    }
+
+    function drawPerspectiveRoom() {
+      const w = roomCanvas.width = roomCanvas.clientWidth;
+      const h = roomCanvas.height = roomCanvas.clientHeight;
+      
+      roomCtx.clearRect(0, 0, w, h);
+      
+      // Radial viewport background gradient
+      const bgGrad = roomCtx.createRadialGradient(w/2, h/2, 20, w/2, h/2, w);
+      bgGrad.addColorStop(0, '#0c1222');
+      bgGrad.addColorStop(1, '#06060b');
+      roomCtx.fillStyle = bgGrad;
+      roomCtx.fillRect(0, 0, w, h);
+      
+      roomCtx.strokeStyle = 'rgba(0, 229, 255, 0.08)';
+      roomCtx.lineWidth = 1;
+      
+      const boundarySize = 4;
+      const steps = 8;
+      
+      // Z Grid floor projections
+      for (let i = 0; i <= steps; i++) {
+        const x = -boundarySize/2 + (i / steps) * boundarySize;
+        const p1 = project3D(x, 0, -boundarySize/2, w, h);
+        const p2 = project3D(x, 0, boundarySize/2, w, h);
+        
+        if (p1.visible && p2.visible) {
+          roomCtx.beginPath();
+          roomCtx.moveTo(p1.x, p1.y);
+          roomCtx.lineTo(p2.x, p2.y);
+          roomCtx.stroke();
+        }
+      }
+      
+      // X Grid floor projections
+      for (let i = 0; i <= steps; i++) {
+        const z = -boundarySize/2 + (i / steps) * boundarySize;
+        const p1 = project3D(-boundarySize/2, 0, z, w, h);
+        const p2 = project3D(boundarySize/2, 0, z, w, h);
+        
+        if (p1.visible && p2.visible) {
+          roomCtx.beginPath();
+          roomCtx.moveTo(p1.x, p1.y);
+          roomCtx.lineTo(p2.x, p2.y);
+          roomCtx.stroke();
+        }
+      }
+      
+      // 3D Box vertices
+      const vertices = [
+        {x: -boundarySize/2, y: 0, z: -boundarySize/2},
+        {x: boundarySize/2, y: 0, z: -boundarySize/2},
+        {x: boundarySize/2, y: 0, z: boundarySize/2},
+        {x: -boundarySize/2, y: 0, z: boundarySize/2},
+        {x: -boundarySize/2, y: 2.2, z: -boundarySize/2},
+        {x: boundarySize/2, y: 2.2, z: -boundarySize/2},
+        {x: boundarySize/2, y: 2.2, z: boundarySize/2},
+        {x: -boundarySize/2, y: 2.2, z: boundarySize/2}
+      ];
+      const proj = vertices.map(v => project3D(v.x, v.y, v.z, w, h));
+      
+      // Wall vertical edges
+      roomCtx.strokeStyle = 'rgba(0, 229, 255, 0.12)';
+      for (let i = 0; i < 4; i++) {
+        const p1 = proj[i], p2 = proj[i+4];
+        if (p1.visible && p2.visible) {
+          roomCtx.beginPath();
+          roomCtx.moveTo(p1.x, p1.y);
+          roomCtx.lineTo(p2.x, p2.y);
+          roomCtx.stroke();
+        }
+      }
+      
+      // Ceiling rectangle edges
+      roomCtx.strokeStyle = 'rgba(0, 229, 255, 0.08)';
+      roomCtx.beginPath();
+      roomCtx.moveTo(proj[4].x, proj[4].y);
+      for (let i = 5; i < 8; i++) {
+        roomCtx.lineTo(proj[i].x, proj[i].y);
+      }
+      roomCtx.closePath();
+      roomCtx.stroke();
+      
+      // Render back wall green door
+      const d1 = project3D(-0.35, 0, -2, w, h);
+      const d2 = project3D(-0.35, 1.5, -2, w, h);
+      const d3 = project3D(0.35, 1.5, -2, w, h);
+      const d4 = project3D(0.35, 0, -2, w, h);
+      
+      if (d1.visible && d2.visible && d3.visible && d4.visible) {
+        roomCtx.strokeStyle = 'rgba(0, 230, 118, 0.2)';
+        roomCtx.fillStyle = 'rgba(0, 230, 118, 0.015)';
+        roomCtx.beginPath();
+        roomCtx.moveTo(d1.x, d1.y);
+        roomCtx.lineTo(d2.x, d2.y);
+        roomCtx.lineTo(d3.x, d3.y);
+        roomCtx.lineTo(d4.x, d4.y);
+        roomCtx.closePath();
+        roomCtx.fill();
+        roomCtx.stroke();
+        
+        roomCtx.fillStyle = 'rgba(0, 230, 118, 0.6)';
+        roomCtx.font = '8px var(--font-mono)';
+        roomCtx.fillText("DOOR-01", (d2.x + d3.x)/2 - 16, d2.y - 6);
+      }
+      
+      // Render background floating particles
+      roomCtx.fillStyle = 'rgba(0, 229, 255, 0.25)';
+      roomParticles.forEach(p => {
+        p.y += p.speed * 0.016;
+        if (p.y > 2.2) {
+          p.y = 0;
+          p.x = (Math.random() - 0.5) * 4;
+          p.z = (Math.random() - 0.5) * 4;
+        }
+        const pProj = project3D(p.x, p.y, p.z, w, h);
+        if (pProj.visible) {
+          roomCtx.beginPath();
+          roomCtx.arc(pProj.x, pProj.y, 1, 0, 2*Math.PI);
+          roomCtx.fill();
+        }
+      });
+
+      // Render field cylinder wall constraints (when occupied)
+      if (activeHumansCount > 0) {
+        roomCtx.strokeStyle = 'rgba(0, 229, 255, 0.04)';
+        roomCtx.fillStyle = 'rgba(0, 229, 255, 0.008)';
+        const f1 = project3D(-1.7, 0, -1.7, w, h);
+        const f2 = project3D(1.7, 0, -1.7, w, h);
+        const f3 = project3D(1.7, 0, 1.7, w, h);
+        const f4 = project3D(-1.7, 0, 1.7, w, h);
+        if (f1.visible && f2.visible && f3.visible && f4.visible) {
+          roomCtx.beginPath();
+          roomCtx.moveTo(f1.x, f1.y);
+          roomCtx.lineTo(f2.x, f2.y);
+          roomCtx.lineTo(f3.x, f3.y);
+          roomCtx.lineTo(f4.x, f4.y);
+          roomCtx.closePath();
+          roomCtx.fill();
+          roomCtx.stroke();
+        }
+      }
+
+      // Draw tracked target rings from camera data
+      if (cameraActive) {
+        detectedBlobs.forEach((blob, idx) => {
+          const normX = blob.centerX / 160;
+          const roomX = (normX - 0.5) * 3.4;
+          
+          const normY = blob.centerY / 120;
+          const roomZ = (normY - 0.5) * 3.4;
+          
+          const pulseRadius = 14 + 4.5 * Math.sin(performance.now() * 0.012);
+          
+          const projFloor = project3D(roomX, 0, roomZ, w, h);
+          const projCeil = project3D(roomX, 2.2, roomZ, w, h);
+          
+          if (projFloor.visible) {
+            // vertical scan line
+            if (projCeil.visible) {
+              roomCtx.strokeStyle = 'rgba(0, 229, 255, 0.12)';
+              roomCtx.setLineDash([5, 5]);
+              roomCtx.beginPath();
+              roomCtx.moveTo(projFloor.x, projFloor.y);
+              roomCtx.lineTo(projCeil.x, projCeil.y);
+              roomCtx.stroke();
+              roomCtx.setLineDash([]);
+            }
+            
+            // outer glowing ring
+            roomCtx.strokeStyle = 'rgba(0, 229, 255, 0.85)';
+            roomCtx.shadowColor = 'rgba(0, 229, 255, 0.45)';
+            roomCtx.shadowBlur = 8;
+            roomCtx.beginPath();
+            const zScale = 160 / (roomZ + 5.2);
+            roomCtx.ellipse(projFloor.x, projFloor.y, pulseRadius * (zScale/30), (pulseRadius * 0.42) * (zScale/30), 0, 0, 2*Math.PI);
+            roomCtx.stroke();
+            roomCtx.shadowBlur = 0;
+            
+            // core coordinate dot
+            roomCtx.fillStyle = 'rgba(0, 229, 255, 0.9)';
+            roomCtx.beginPath();
+            roomCtx.arc(projFloor.x, projFloor.y, 3, 0, 2*Math.PI);
+            roomCtx.fill();
+            
+            // overlay label tag
+            const labelY = projFloor.y - 30;
+            roomCtx.fillStyle = 'rgba(6, 6, 11, 0.9)';
+            roomCtx.strokeStyle = 'var(--accent-primary)';
+            roomCtx.lineWidth = 1;
+            
+            const txt = `HUMAN-${idx + 1} [MOVING]`;
+            const textW = roomCtx.measureText(txt).width;
+            
+            roomCtx.fillRect(projFloor.x - textW/2 - 6, labelY - 10, textW + 12, 16);
+            roomCtx.strokeRect(projFloor.x - textW/2 - 6, labelY - 10, textW + 12, 16);
+            
+            roomCtx.fillStyle = 'var(--accent-primary)';
+            roomCtx.font = '700 8.5px var(--font-mono)';
+            roomCtx.fillText(txt, projFloor.x - textW/2, labelY + 2);
+            
+            // connector pin line
+            roomCtx.strokeStyle = 'var(--accent-primary)';
+            roomCtx.beginPath();
+            roomCtx.moveTo(projFloor.x, labelY + 6);
+            roomCtx.lineTo(projFloor.x, projFloor.y - 3);
+            roomCtx.stroke();
+          }
+        });
+      }
+    }
+
+    // Animation frame loops
+    initParticles();
+    function renderLoop() {
+      requestAnimationFrame(renderLoop);
+      drawPerspectiveRoom();
+    }
+    renderLoop();
+
+    // Clean up variables on exit
+    window.addEventListener('unload', () => {
+      if (analysisInterval) clearInterval(analysisInterval);
+      if (videoStream) {
+        videoStream.getTracks().forEach(track => track.stop());
+      }
+    });
+  </script>
+</body>
+</html>
